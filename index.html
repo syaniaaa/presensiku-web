@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Presensiku</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;background:#f3f5f8;color:#1f2937}
+  .wrap{max-width:960px;margin:0 auto;padding:16px}
+  .card{background:#fff;border-radius:10px;padding:16px;margin-bottom:14px;box-shadow:0 1px 4px rgba(0,0,0,.08)}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  input,select,button,textarea{padding:9px 11px;border-radius:7px;border:1px solid #cbd5e1;font-size:14px}
+  button{background:#1d4ed8;color:#fff;border:none;cursor:pointer;font-weight:600}
+  button.sec{background:#475569} button.warn{background:#b45309} button:disabled{background:#94a3b8;cursor:not-allowed}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px}
+  .stat{background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px;text-align:center}
+  .stat b{display:block;font-size:20px;color:#0f172a}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{border-bottom:1px solid #e2e8f0;padding:8px;text-align:left;vertical-align:top}
+  #map{height:240px;border-radius:8px;margin-top:10px}
+  video,canvas{width:100%;max-width:420px;border-radius:8px;background:#000;display:block}
+  .hidden{display:none}
+  .msg{padding:10px;border-radius:7px;margin-bottom:10px;font-size:14px}
+  .ok{background:#dcfce7;color:#166534} .err{background:#fee2e2;color:#991b1b}
+  .tabs button{background:#e2e8f0;color:#0f172a;margin-right:6px;margin-bottom:6px}
+  .tabs button.active{background:#1d4ed8;color:#fff}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card row" style="justify-content:space-between">
+    <div>
+      <h2 style="margin:0">Presensiku</h2>
+      <small id="serverClock">Memuat waktu server...</small>
+    </div>
+    <div id="navUser" class="hidden row">
+      <span id="userBadge"></span>
+      <button class="sec" onclick="logout()">Keluar</button>
+    </div>
+  </div>
+
+  <div id="alertBox" class="msg hidden"></div>
+
+  <!-- LOGIN -->
+  <div id="viewLogin" class="card" style="max-width:400px;margin:24px auto">
+    <h3>Masuk</h3>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <input id="loginNip" placeholder="NIP" autocomplete="username">
+      <input id="loginPwd" type="password" placeholder="Password" autocomplete="current-password">
+      <button onclick="doLogin()">Login</button>
+    </div>
+  </div>
+
+  <!-- USER -->
+  <div id="viewUser" class="hidden">
+    <div class="tabs">
+      <button class="active" onclick="showUserTab('absen',this)">Absen & Riwayat</button>
+      <button onclick="showUserTab('pwd',this)">Pengaturan Kata Sandi</button>
+    </div>
+
+    <div id="user-tab-absen">
+      <div class="card">
+        <h3>Status Hari Ini</h3>
+        <div id="winInfo" class="msg ok"></div>
+        <div id="todayStatus"></div>
+      </div>
+
+      <div id="absenFormCard" class="card">
+        <h3>Form Presensi Masuk Setelah Istirahat</h3>
+        <div class="row" style="margin-bottom:10px">
+          <select id="statusAbsen" onchange="toggleCatatan()">
+            <option value="WFO">WFO</option>
+            <option value="WFH">WFH</option>
+            <option value="WFA">WFA</option>
+            <option value="Dinas Luar">Dinas Luar</option>
+          </select>
+          <button onclick="initSensors()">Aktifkan GPS & Kamera</button>
+        </div>
+        <textarea id="catatanAbsen" rows="2" style="width:100%;box-sizing:border-box;margin-bottom:10px" class="hidden" placeholder="Catatan wajib untuk WFA / Dinas Luar"></textarea>
+        <div id="gpsInfo" style="font-size:13px;margin-bottom:6px">GPS: belum aktif</div>
+        <div id="map"></div>
+
+        <div style="margin-top:12px">
+          <video id="video" playsinline autoplay muted></video>
+          <canvas id="canvas" class="hidden"></canvas>
+          <div class="row" style="margin-top:8px">
+            <select id="facingMode"><option value="user">Kamera Depan</option><option value="environment">Kamera Belakang</option></select>
+            <button class="sec" onclick="switchCam()">Ganti Kamera</button>
+            <button id="btnSnap" onclick="snapPhoto()" disabled>Ambil Foto</button>
+            <button id="btnSubmit" onclick="submitAbsen()" disabled>Kirim Presensi</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <h3>Riwayat Bulanan</h3>
+          <input type="month" id="userMonth" onchange="loadUserData()">
+        </div>
+        <div style="overflow:auto">
+          <table><thead><tr><th>Tanggal</th><th>Waktu Server</th><th>Status</th><th>Radius</th><th>Catatan</th><th>Foto</th></tr></thead><tbody id="userHistoryBody"></tbody></table>
+        </div>
+      </div>
+    </div>
+
+    <div id="user-tab-pwd" class="card hidden" style="max-width:420px">
+      <h3>Ubah Kata Sandi</h3>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <input id="userOldPwd" type="password" placeholder="Kata sandi saat ini (awal: 12345)">
+        <input id="userNewPwd" type="password" placeholder="Kata sandi baru (min. 5 karakter)">
+        <button onclick="doChangePwd()">Simpan Kata Sandi Baru</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ADMIN -->
+  <div id="viewAdmin" class="hidden">
+    <div class="tabs">
+      <button class="active" onclick="showAdminTab('dash',this)">Dashboard</button>
+      <button onclick="showAdminTab('absen',this)">Data Absensi</button>
+      <button onclick="showAdminTab('pegawai',this)">Pegawai</button>
+      <button onclick="showAdminTab('rekap',this)">Rekap Bulanan</button>
+      <button onclick="showAdminTab('cfg',this)">Pengaturan</button>
+    </div>
+
+    <div id="tab-dash" class="card">
+      <div class="row" style="justify-content:space-between">
+        <h3>Dashboard Harian</h3>
+        <input type="date" id="dashDate" onchange="loadAdminDash()">
+      </div>
+      <div class="grid" id="dashStats" style="margin:12px 0"></div>
+      <h4>Belum Absen</h4>
+      <div id="belumAbsenList" style="font-size:13px"></div>
+    </div>
+
+    <div id="tab-absen" class="card hidden">
+      <h3>Kelola Absensi & Input Manual</h3>
+      <div class="row" style="margin-bottom:10px">
+        <input type="date" id="fltDate"><input id="fltNip" placeholder="Filter NIP">
+        <button onclick="loadAdminAbsen()">Cari</button>
+      </div>
+      <div class="card" style="background:#f8fafc">
+        <h4>Input Manual / Izin / Cuti</h4>
+        <div class="row">
+          <input id="manNip" placeholder="NIP"><input type="date" id="manDate">
+          <select id="manStatus"><option>Izin</option><option>Cuti</option><option>WFO</option><option>WFH</option><option>WFA</option><option>Dinas Luar</option></select>
+          <input id="manAlasan" placeholder="Alasan wajib">
+          <button onclick="submitManual()">Simpan</button>
+        </div>
+      </div>
+      <div style="overflow:auto">
+        <table><thead><tr><th>Tanggal</th><th>Waktu</th><th>NIP</th><th>Nama</th><th>Status</th><th>Radius</th><th>Foto</th><th>Koreksi</th></tr></thead><tbody id="adminAbsenBody"></tbody></table>
+      </div>
+    </div>
+
+    <div id="tab-pegawai" class="card hidden">
+      <h3>Kelola Pegawai</h3>
+      <div class="row" style="margin-bottom:10px">
+        <input id="pegNip" placeholder="NIP">
+        <input id="pegNama" placeholder="Nama">
+        <button onclick="savePegawai()">Tambah Pegawai</button>
+      </div>
+      <div class="row" style="margin-bottom:10px">
+        <small>Impor CSV / Excel (format: <code>NIP,Nama</code> — role &amp; password otomatis):</small>
+        <input type="file" id="csvFile" accept=".csv,.xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv" onchange="importCsv(this)">
+      </div>
+      <div style="overflow:auto">
+        <table>
+          <thead><tr><th>NIP</th><th>Nama</th><th>Role</th><th>Status</th><th>Aksi</th></tr></thead>
+          <tbody id="pegBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div id="tab-rekap" class="card hidden">
+      <div class="row" style="justify-content:space-between">
+        <h3>Rekap Bulanan</h3>
+        <div class="row"><input type="month" id="rekapMonth"><button onclick="loadRekap()">Tampilkan</button><button class="sec" onclick="exportCsv()">Ekspor CSV</button></div>
+      </div>
+      <div style="overflow:auto"><table><thead><tr><th>NIP</th><th>Nama</th><th>WFO</th><th>WFH</th><th>WFA</th><th>Dinas Luar</th><th>Izin</th><th>Cuti</th><th>Luar Radius</th></tr></thead><tbody id="rekapBody"></tbody></table></div>
+    </div>
+
+    <div id="tab-cfg" class="card hidden">
+      <h3>Pengaturan Jam, Darurat, Kantor & Libur</h3>
+      <div class="row" style="margin-bottom:10px">
+        <label>Buka <input type="time" id="cfgBuka" value="13:00"></label>
+        <label>Tutup <input type="time" id="cfgTutup" value="14:00"></label>
+        <label><input type="checkbox" id="cfgDarurat"> Buka Darurat</label>
+        <input type="date" id="cfgDarTgl"><input type="time" id="cfgDarBuka"><input type="time" id="cfgDarTutup">
+        <button onclick="saveCfg()">Simpan Jam</button>
+      </div>
+      <h4>Kantor</h4>
+      <div class="row" style="margin-bottom:8px">
+        <input id="ktrNama" placeholder="Nama Kantor"><input id="ktrLat" placeholder="Lat"><input id="ktrLng" placeholder="Lng"><input id="ktrRad" placeholder="Radius (m)" value="150">
+        <button onclick="saveKantor()">Tambah/Update</button>
+      </div>
+      <div id="ktrList" style="font-size:13px;margin-bottom:12px"></div>
+      <h4>Hari Libur Manual</h4>
+      <div class="row" style="margin-bottom:8px">
+        <input type="date" id="libTgl"><input id="libKet" placeholder="Keterangan"><button onclick="saveLibur()">Tambah</button>
+      </div>
+      <div id="libList" style="font-size:13px"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+// [WAJIB GANTI] Tempel URL Web App Google Apps Script Anda (yang berakhiran /exec)
+const API_URL = 'GANTI_DENGAN_URL_WEB_APP_APPS_SCRIPT_ANDA';
+
+let TOKEN = '', USER = null, GPS = null, PHOTO = '', WM_TIME = '', MAP = null, STREAM = null, REKAP_DATA = [];
+
+// Helper komunikasi fetch() ke doPost() di Code.gs (pengganti google.script.run)
+async function rpc(action, token = '', payload = {}) {
+  const res = await fetch(API_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ action, token, payload })
+  });
+  const json = await res.json();
+  if (!json.ok) throw new Error(json.error || 'Terjadi kesalahan pada server.');
+  return json.data;
+}
+
+function showUserTab(name, btn) {
+  document.getElementById('user-tab-absen').classList.toggle('hidden', name !== 'absen');
+  document.getElementById('user-tab-pwd').classList.toggle('hidden', name !== 'pwd');
+  document.querySelectorAll('#viewUser .tabs button').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+}
+
+async function doChangePwd() {
+  try {
+    const msg = await rpc('apiChangePassword', TOKEN, {
+      oldPwd: document.getElementById('userOldPwd').value,
+      newPwd: document.getElementById('userNewPwd').value
+    });
+    document.getElementById('userOldPwd').value = '';
+    document.getElementById('userNewPwd').value = '';
+    showAlert(msg, true);
+  } catch (e) { showAlert(e.message); }
+}
+
+function showAlert(msg, ok=false) {
+  const el = document.getElementById('alertBox');
+  el.textContent = msg; el.className = 'msg ' + (ok ? 'ok' : 'err'); el.classList.remove('hidden');
+}
+function hideAll() { ['viewLogin','viewUser','viewAdmin'].forEach(id => document.getElementById(id).classList.add('hidden')); }
+function logout() { TOKEN=''; USER=null; stopCam(); document.getElementById('navUser').classList.add('hidden'); hideAll(); document.getElementById('viewLogin').classList.remove('hidden'); }
+
+async function doLogin() {
+  try {
+    const res = await rpc('apiLogin', '', {
+      nip: document.getElementById('loginNip').value,
+      pwd: document.getElementById('loginPwd').value
+    });
+    TOKEN = res.token; USER = res.user;
+    document.getElementById('serverClock').textContent = 'Server WIB: ' + res.serverTime;
+    document.getElementById('userBadge').textContent = `${USER.nama} (${USER.role})`;
+    document.getElementById('navUser').classList.remove('hidden');
+    hideAll();
+    if (USER.role === 'admin') {
+      const t = res.serverTime.slice(0,10);
+      ['dashDate','fltDate','manDate'].forEach(id => document.getElementById(id).value = t);
+      document.getElementById('rekapMonth').value = t.slice(0,7);
+      document.getElementById('viewAdmin').classList.remove('hidden');
+      loadAdminDash();
+    } else {
+      document.getElementById('userMonth').value = res.serverTime.slice(0,7);
+      document.getElementById('viewUser').classList.remove('hidden');
+      loadUserData();
+    }
+  } catch (e) { showAlert(e.message); }
+}
+
+function toggleCatatan() {
+  const st = document.getElementById('statusAbsen').value;
+  document.getElementById('catatanAbsen').classList.toggle('hidden', !(st === 'WFA' || st === 'Dinas Luar'));
+}
+
+async function loadUserData() {
+  try {
+    const m = document.getElementById('userMonth').value;
+    const res = await rpc('apiGetUserData', TOKEN, { month: m });
+    document.getElementById('serverClock').textContent = 'Server WIB: ' + res.serverTime;
+    const win = document.getElementById('winInfo');
+    win.textContent = res.window.message; win.className = 'msg ' + (res.window.open ? 'ok' : 'err');
+    document.getElementById('todayStatus').innerHTML = res.todayRecord
+      ? `Sudah absen: <b>${res.todayRecord.status}</b> (${res.todayRecord.waktuServer}) - ${res.todayRecord.statusRadius}`
+      : 'Belum absen hari ini.';
+    document.getElementById('absenFormCard').classList.toggle('hidden', !res.window.open || !!res.todayRecord);
+    renderHistory(res.history);
+  } catch (e) { showAlert(e.message); }
+}
+
+function renderHistory(list) {
+  const tb = document.getElementById('userHistoryBody');
+  tb.innerHTML = list.map(r => `<tr>
+    <td>${r.tanggal}</td><td>${r.waktuServer}</td><td>${r.status}</td><td>${r.statusRadius}</td><td>${r.catatan}</td>
+    <td>${r.fotoFileId ? `<button class="sec" onclick="viewPhoto('${r.fotoFileId}')">Lihat</button>` : '-'}</td>
+  </tr>`).join('');
+}
+
+async function initSensors() {
+  try {
+    const pos = await new Promise((res, rej) => navigator.geolocation.getCurrentPosition(res, rej, { enableHighAccuracy:true, timeout:15000 }));
+    GPS = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+    document.getElementById('gpsInfo').textContent = `GPS: ${GPS.lat.toFixed(6)}, ${GPS.lng.toFixed(6)}`;
+    if (!MAP) {
+      MAP = L.map('map').setView([GPS.lat, GPS.lng], 16);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(MAP);
+      L.marker([GPS.lat, GPS.lng]).addTo(MAP);
+    } else { MAP.setView([GPS.lat, GPS.lng], 16); }
+  } catch (e) {
+    showAlert('GPS gagal/ditolak: ' + (e.message || 'kode ' + e.code));
+    return;
+  }
+
+  try {
+    const srv = await rpc('apiGetServerTime', TOKEN);
+    WM_TIME = srv.serverTime;
+    await startCam();
+    document.getElementById('btnSnap').disabled = false;
+  } catch (e) {
+    showAlert('Kamera/server gagal: ' + (e.message || e));
+  }
+}
+
+function stopCam() { if (STREAM) STREAM.getTracks().forEach(t => t.stop()); }
+async function startCam() {
+  stopCam();
+  const mode = document.getElementById('facingMode').value;
+  STREAM = await navigator.mediaDevices.getUserMedia({ video: { facingMode: mode }, audio: false });
+  document.getElementById('video').srcObject = STREAM;
+}
+function switchCam() { startCam(); }
+
+function snapPhoto() {
+  const vid = document.getElementById('video'), cv = document.getElementById('canvas');
+  const w = 640, h = Math.round((vid.videoHeight / (vid.videoWidth || 640)) * w) || 480;
+  cv.width = w; cv.height = h;
+  const ctx = cv.getContext('2d');
+  ctx.drawImage(vid, 0, 0, w, h);
+  ctx.fillStyle = 'rgba(0,0,0,0.6)';
+  ctx.fillRect(0, h - 68, w, 68);
+  ctx.fillStyle = '#fff'; ctx.font = '14px sans-serif';
+  ctx.fillText(`${USER.nama} (${USER.nip})`, 12, h - 44);
+  ctx.fillText(`Server: ${WM_TIME} WIB`, 12, h - 24);
+  ctx.fillText(`GPS: ${GPS.lat.toFixed(5)}, ${GPS.lng.toFixed(5)}`, 12, h - 6);
+  let q = 0.6;
+  PHOTO = cv.toDataURL('image/jpeg', q);
+  while (PHOTO.length > 260000 && q > 0.25) { q -= 0.1; PHOTO = cv.toDataURL('image/jpeg', q); }
+  cv.classList.remove('hidden');
+  document.getElementById('btnSubmit').disabled = false;
+}
+
+async function submitAbsen() {
+  try {
+    const res = await rpc('apiSubmitAbsen', TOKEN, {
+      status: document.getElementById('statusAbsen').value,
+      catatan: document.getElementById('catatanAbsen').value,
+      lat: GPS.lat, lng: GPS.lng, fotoBase64: PHOTO, waktuWatermark: WM_TIME
+    });
+    stopCam(); PHOTO = '';
+    showAlert(`Presensi tersimpan (${res.waktuServer}) - ${res.statusRadius}`, true);
+    loadUserData();
+  } catch (e) { showAlert(e.message); }
+}
+
+async function viewPhoto(fileId) {
+  try {
+    const src = await rpc('apiGetPhoto', TOKEN, { fileId });
+    const w = window.open('');
+    w.document.write(`<img src="${src}" style="max-width:100%">`);
+  } catch (e) { showAlert(e.message); }
+}
+
+function showAdminTab(name, btn) {
+  ['dash','absen','pegawai','rekap','cfg'].forEach(t => document.getElementById('tab-' + t).classList.add('hidden'));
+  document.getElementById('tab-' + name).classList.remove('hidden');
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  if (name === 'dash') loadAdminDash();
+  if (name === 'absen') loadAdminAbsen();
+  if (name === 'pegawai') loadPegawai();
+  if (name === 'cfg') loadCfg();
+}
+
+async function loadAdminDash() {
+  const d = await rpc('apiAdminDashboard', TOKEN, { tanggal: document.getElementById('dashDate').value });
+  const c = d.counts;
+  document.getElementById('dashStats').innerHTML = Object.keys(c).map(k => `<div class="stat"><b>${c[k]}</b>${k}</div>`).join('')
+    + `<div class="stat"><b>${d.belumAbsen.length}</b>Belum Absen</div>`;
+  document.getElementById('belumAbsenList').innerHTML = d.belumAbsen.map(p => `${p.nip} - ${p.nama}`).join(', ') || 'Semua sudah absen.';
+}
+
+async function loadAdminAbsen() {
+  const list = await rpc('apiAdminAbsenList', TOKEN, {
+    tanggal: document.getElementById('fltDate').value,
+    nip: document.getElementById('fltNip').value
+  });
+  document.getElementById('adminAbsenBody').innerHTML = list.map(r => `<tr>
+    <td>${r.tanggal}</td><td>${r.waktuServer}</td><td>${r.nip}</td><td>${r.nama}</td><td>${r.status}</td><td>${r.statusRadius}</td>
+    <td>${r.fotoFileId ? `<button class="sec" onclick="viewPhoto('${r.fotoFileId}')">Lihat</button>` : '-'}</td>
+    <td><button class="warn" onclick="koreksiPrompt('${r.id}','${r.status}')">Koreksi</button></td>
+  </tr>`).join('');
+}
+
+async function koreksiPrompt(id, cur) {
+  const st = prompt('Status baru (WFO/WFH/WFA/Dinas Luar/Izin/Cuti):', cur);
+  if (!st) return;
+  const alasan = prompt('Alasan koreksi wajib:');
+  if (!alasan) return;
+  showAlert(await rpc('apiAdminKoreksi', TOKEN, { id, statusBaru: st, alasan }), true);
+  loadAdminAbsen();
+}
+
+async function submitManual() {
+  try {
+    const msg = await rpc('apiAdminManual', TOKEN, {
+      nip: document.getElementById('manNip').value,
+      tanggal: document.getElementById('manDate').value,
+      status: document.getElementById('manStatus').value,
+      alasan: document.getElementById('manAlasan').value
+    });
+    showAlert(msg, true); loadAdminAbsen();
+  } catch (e) { showAlert(e.message); }
+}
+
+async function loadPegawai() {
+  const list = await rpc('apiAdminPegawai', TOKEN);
+  document.getElementById('pegBody').innerHTML = list.map(p => `<tr>
+    <td>${p.nip}</td><td>${p.nama}</td><td>${p.role}</td><td>${p.aktif ? 'Aktif' : 'Nonaktif'}</td>
+    <td>
+      <button class="sec" onclick="toggleAktif('${p.nip}','${p.nama.replace(/'/g,"\\'")}','${p.role}',${!p.aktif})">${p.aktif?'Nonaktifkan':'Aktifkan'}</button>
+      <button class="warn" onclick="resetPwd('${p.nip}')">Reset Pwd</button>
+    </td>
+  </tr>`).join('');
+}
+
+async function savePegawai() {
+  const msg = await rpc('apiAdminSavePegawai', TOKEN, {
+    nip: document.getElementById('pegNip').value,
+    nama: document.getElementById('pegNama').value,
+    aktif: true
+  });
+  document.getElementById('pegNip').value = '';
+  document.getElementById('pegNama').value = '';
+  showAlert(msg, true);
+  loadPegawai();
+}
+
+async function toggleAktif(nip, nama, role, aktif) {
+  showAlert(await rpc('apiAdminSavePegawai', TOKEN, { nip, nama, role, aktif }), true);
+  loadPegawai();
+}
+
+async function resetPwd(nip) {
+  if (!confirm(`Reset password NIP ${nip} ke default (12345)?`)) return;
+  try {
+    showAlert(await rpc('apiAdminResetPwd', TOKEN, { nip, newPwd: '' }), true);
+  } catch (e) { showAlert(e.message); }
+}
+
+function importCsv(inp) {
+  const f = inp.files && inp.files[0];
+  if (!f) return;
+  const reader = new FileReader();
+  reader.onload = async (e) => {
+    try {
+      let rows = [];
+      if (/\.xlsx?$/i.test(f.name) && window.XLSX) {
+        const wb = XLSX.read(e.target.result, { type: 'array' });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false });
+      } else {
+        const text = new TextDecoder('utf-8').decode(e.target.result);
+        rows = text.split(/\r?\n/).map(line => line.split(','));
+      }
+
+      const cleanRows = rows
+        .map(r => [(r[0] || '').toString().trim(), (r[1] || '').toString().trim()])
+        .filter(([nip, nama]) => nip && nama);
+
+      const startIdx = /^nip$/i.test(cleanRows[0]?.[0] || '') ? 1 : 0;
+      const items = cleanRows.slice(startIdx).map(([nip, nama]) => ({ nip, nama }));
+      if (!items.length) {
+        showAlert('Tidak ada baris NIP,Nama yang valid di file.');
+        return;
+      }
+
+      const msg = await rpc('apiAdminImportCsv', TOKEN, { items });
+      showAlert(msg, true);
+      inp.value = '';
+      loadPegawai();
+    } catch (err) {
+      showAlert('Gagal membaca file: ' + (err.message || err));
+    }
+  };
+  reader.readAsArrayBuffer(f);
+}
+
+async function loadRekap() {
+  const m = document.getElementById('rekapMonth').value;
+  REKAP_DATA = await rpc('apiAdminRekap', TOKEN, { month: m });
+  document.getElementById('rekapBody').innerHTML = REKAP_DATA.map(r => `<tr>
+    <td>${r.nip}</td><td>${r.nama}</td><td>${r.WFO}</td><td>${r.WFH}</td><td>${r.WFA}</td><td>${r['Dinas Luar']}</td><td>${r.Izin}</td><td>${r.Cuti}</td><td>${r.LuarRadius}</td>
+  </tr>`).join('');
+}
+function exportCsv() {
+  const hdr = ['NIP','Nama','WFO','WFH','WFA','Dinas Luar','Izin','Cuti','Luar Radius'];
+  const rows = REKAP_DATA.map(r => [r.nip,r.nama,r.WFO,r.WFH,r.WFA,r['Dinas Luar'],r.Izin,r.Cuti,r.LuarRadius].join(','));
+  const blob = new Blob([[hdr.join(','), ...rows].join('\n')], { type:'text/csv;charset=utf-8;' });
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'rekap_presensiku.csv'; a.click();
+}
+
+async function loadCfg() {
+  const d = await rpc('apiAdminPengaturan', TOKEN);
+  document.getElementById('cfgBuka').value = d.cfg.JAM_BUKA || '13:00';
+  document.getElementById('cfgTutup').value = d.cfg.JAM_TUTUP || '14:00';
+  document.getElementById('cfgDarurat').checked = String(d.cfg.DARURAT_AKTIF).toUpperCase() === 'TRUE';
+  document.getElementById('cfgDarTgl').value = d.cfg.DARURAT_TANGGAL || '';
+  document.getElementById('cfgDarBuka').value = d.cfg.DARURAT_BUKA || '';
+  document.getElementById('cfgDarTutup').value = d.cfg.DARURAT_TUTUP || '';
+  document.getElementById('ktrList').innerHTML = d.kantor.map(k => `${k.id}: <b>${k.nama}</b> (${k.lat}, ${k.lng}) rad ${k.radius}m`).join('<br>');
+  document.getElementById('libList').innerHTML = d.libur.map(l => `${l.tanggal} - ${l.keterangan} <button class="sec" onclick="delLibur('${l.tanggal}')">Hapus</button>`).join('<br>');
+}
+async function saveCfg() {
+  showAlert(await rpc('apiAdminSaveCfg', TOKEN, {
+    map: {
+      JAM_BUKA: document.getElementById('cfgBuka').value,
+      JAM_TUTUP: document.getElementById('cfgTutup').value,
+      DARURAT_AKTIF: document.getElementById('cfgDarurat').checked ? 'TRUE' : 'FALSE',
+      DARURAT_TANGGAL: document.getElementById('cfgDarTgl').value,
+      DARURAT_BUKA: document.getElementById('cfgDarBuka').value,
+      DARURAT_TUTUP: document.getElementById('cfgDarTutup').value
+    }
+  }), true);
+}
+async function saveKantor() {
+  showAlert(await rpc('apiAdminSaveKantor', TOKEN, {
+    nama: document.getElementById('ktrNama').value, lat: document.getElementById('ktrLat').value,
+    lng: document.getElementById('ktrLng').value, radius: document.getElementById('ktrRad').value, aktif: true
+  }), true); loadCfg();
+}
+async function saveLibur() {
+  showAlert(await rpc('apiAdminSaveLibur', TOKEN, {
+    tgl: document.getElementById('libTgl').value,
+    ket: document.getElementById('libKet').value
+  }), true); loadCfg();
+}
+async function delLibur(t) {
+  showAlert(await rpc('apiAdminDeleteLibur', TOKEN, { tgl: t }), true); loadCfg();
+}
+</script>
+</body>
+</html>
